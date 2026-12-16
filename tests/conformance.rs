@@ -74,7 +74,7 @@ fn verifies_recorded_signature_and_borrows_payload() {
     );
     assert_eq!(
         verify(&RECORDED_RESULT, &RECORDED_SIGNATURE, &RECORDED_SIGNER),
-        Ok(true)
+        Ok(())
     );
     let payload =
         verify_and_get_result(&RECORDED_RESULT, &RECORDED_SIGNATURE, &RECORDED_SIGNER).unwrap();
@@ -101,18 +101,19 @@ fn normalizes_both_recovery_ids() {
 }
 
 #[test]
-fn wrong_signer_returns_false_or_signer_mismatch() {
+fn wrong_signer_returns_signer_mismatch() {
     let expected = [0x42; 20];
+    let mismatch = VerificationError::SignerMismatch {
+        recovered: RECORDED_SIGNER,
+        expected,
+    };
     assert_eq!(
         verify(&RECORDED_RESULT, &RECORDED_SIGNATURE, &expected),
-        Ok(false)
+        Err(mismatch)
     );
     assert_eq!(
         verify_and_get_result(&RECORDED_RESULT, &RECORDED_SIGNATURE, &expected),
-        Err(VerificationError::SignerMismatch {
-            recovered: RECORDED_SIGNER,
-            expected,
-        })
+        Err(mismatch)
     );
 }
 
@@ -124,9 +125,14 @@ fn modified_payload_fails_verification() {
         result: &bytes,
         ..RECORDED_RESULT
     };
+    let recovered = recover_signer(&result, &RECORDED_SIGNATURE).unwrap();
+    assert_ne!(recovered, RECORDED_SIGNER);
     assert_eq!(
         verify(&result, &RECORDED_SIGNATURE, &RECORDED_SIGNER),
-        Ok(false)
+        Err(VerificationError::SignerMismatch {
+            recovered,
+            expected: RECORDED_SIGNER,
+        })
     );
 }
 
@@ -139,7 +145,7 @@ fn response_version_is_unsigned_metadata() {
     assert_eq!(derive_result_id(&result), RECORDED_RESULT_ID);
     assert_eq!(
         verify(&result, &RECORDED_SIGNATURE, &RECORDED_SIGNER),
-        Ok(true)
+        Ok(())
     );
 }
 

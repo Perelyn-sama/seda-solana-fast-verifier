@@ -108,14 +108,21 @@ pub fn recover_signer(
     Ok(signer)
 }
 
-/// Checks a signature against a trusted address supplied by the consuming program.
-/// A valid recovery to a different signer returns `Ok(false)`.
+/// Verifies a signature against a trusted address supplied by the consuming program.
+/// Returns `Err(VerificationError::SignerMismatch)` if recovery succeeds for a different signer.
 pub fn verify(
     result: &DataResult<'_>,
     signature: &[u8],
     expected_signer: &[u8; 20],
-) -> Result<bool, VerificationError> {
-    Ok(recover_signer(result, signature)? == *expected_signer)
+) -> Result<(), VerificationError> {
+    let recovered = recover_signer(result, signature)?;
+    if recovered != *expected_signer {
+        return Err(VerificationError::SignerMismatch {
+            recovered,
+            expected: *expected_signer,
+        });
+    }
+    Ok(())
 }
 
 /// Returns the verified payload as a borrowed slice. A signer mismatch is an error.
@@ -124,12 +131,6 @@ pub fn verify_and_get_result<'a>(
     signature: &[u8],
     expected_signer: &[u8; 20],
 ) -> Result<&'a [u8], VerificationError> {
-    let recovered = recover_signer(result, signature)?;
-    if recovered != *expected_signer {
-        return Err(VerificationError::SignerMismatch {
-            recovered,
-            expected: *expected_signer,
-        });
-    }
+    verify(result, signature, expected_signer)?;
     Ok(result.result)
 }
