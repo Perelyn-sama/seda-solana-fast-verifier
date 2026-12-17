@@ -3,13 +3,18 @@
 
 use pinocchio::{cpi::set_return_data, error::ProgramError, AccountView, Address, ProgramResult};
 use seda_solana_fast_verifier::{
-    derive_result_id, recover_signer, verify, verify_and_get_result, DataResult, VerificationError,
+    derive_result_id, derive_simple_v1_digest, recover_signer, verify, verify_and_get_result,
+    verify_simple_v1, verify_simple_v1_and_get_result, DataResult, SimpleV1Result,
+    VerificationError,
 };
 
 #[path = "../../fixtures/mod.rs"]
 pub mod fixtures;
 
-use fixtures::{RECORDED_RESULT, SYNTHETIC_RESULT};
+use fixtures::{
+    OTHER_ORGANIZATION_ID, RECORDED_RESULT, SIMPLE_ORGANIZATION_ID, SIMPLE_V1_NONZERO_EXIT_RESULT,
+    SIMPLE_V1_RESULT, SYNTHETIC_RESULT,
+};
 
 pinocchio::program_entrypoint!(process_instruction, 1);
 pinocchio::nostd_panic_handler!();
@@ -25,8 +30,8 @@ fn process_instruction(_: &Address, _: &mut [AccountView], data: &[u8]) -> Progr
 
     let (result, signature) = match fixture {
         0 => (RECORDED_RESULT, data),
-        1 => (SYNTHETIC_RESULT, data),
-        2 => {
+        1 | 5 => (SYNTHETIC_RESULT, data),
+        2..=4 => {
             // Payload starts at unaligned byte 87.
             let (signature, payload) = data
                 .split_at_checked(65)
@@ -41,6 +46,43 @@ fn process_instruction(_: &Address, _: &mut [AccountView], data: &[u8]) -> Progr
         }
         _ => return Err(ProgramError::InvalidInstructionData),
     };
+
+    if matches!(fixture, 3 | 4 | 5) {
+        let (result, organization_id) = match fixture {
+            3 => (
+                SimpleV1Result {
+                    result: result.result,
+                    ..SIMPLE_V1_RESULT
+                },
+                SIMPLE_ORGANIZATION_ID,
+            ),
+            4 => (
+                SimpleV1Result {
+                    result: result.result,
+                    ..SIMPLE_V1_RESULT
+                },
+                OTHER_ORGANIZATION_ID,
+            ),
+            5 => (SIMPLE_V1_NONZERO_EXIT_RESULT, SIMPLE_ORGANIZATION_ID),
+            _ => unreachable!(),
+        };
+        match operation {
+            b'd' => set_return_data(&derive_simple_v1_digest(&result, organization_id)),
+            b'v' => verify_simple_v1(&result, organization_id, signature, expected_signer)
+                .map_err(program_error)?,
+            b'p' => set_return_data(
+                verify_simple_v1_and_get_result(
+                    &result,
+                    organization_id,
+                    signature,
+                    expected_signer,
+                )
+                .map_err(program_error)?,
+            ),
+            _ => return Err(ProgramError::InvalidInstructionData),
+        }
+        return Ok(());
+    }
 
     match operation {
         b'd' => set_return_data(&derive_result_id(&result)),

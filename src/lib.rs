@@ -3,7 +3,8 @@
 
 //! SEDA Fast signature verification compatible with the Solidity FastVerifier.
 
-use solana_keccak_hasher::hash;
+use core::fmt;
+use solana_keccak_hasher::{hash, hashv};
 use solana_secp256k1_recover::secp256k1_recover;
 
 // Keccak-256 of "0.0.1".
@@ -23,7 +24,7 @@ const HALF_CURVE_ORDER: [u8; 32] = [
 ];
 
 /// Signed fields of a SEDA Fast response.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataResult<'a> {
     pub dr_id: &'a [u8; 32],
     pub gas_used: u128,
@@ -35,6 +36,16 @@ pub struct DataResult<'a> {
     pub result: &'a [u8],
     pub payback_address: &'a [u8],
     pub seda_payload: &'a [u8],
+}
+
+/// Response fields signed by SEDA Fast with `simple-v1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SimpleV1Result<'a> {
+    pub dr_id: &'a [u8; 32],
+    /// Unix timestamp in milliseconds.
+    pub block_timestamp: u64,
+    pub exit_code: u8,
+    pub result: &'a [u8],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +61,23 @@ pub enum VerificationError {
         expected: [u8; 20],
     },
 }
+
+impl fmt::Display for VerificationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSignatureLength => f.write_str("signature must be exactly 65 bytes"),
+            Self::InvalidSignature => f.write_str("invalid secp256k1 signature"),
+            Self::InvalidSignatureS(_) => {
+                f.write_str("signature S scalar exceeds half the secp256k1 curve order")
+            }
+            Self::SignerMismatch { .. } => {
+                f.write_str("recovered signer does not match expected signer")
+            }
+        }
+    }
+}
+
+impl core::error::Error for VerificationError {}
 
 /// Derives the Solidity result ID that SEDA signs.
 pub fn derive_result_id(result: &DataResult<'_>) -> [u8; 32] {
@@ -67,11 +95,29 @@ pub fn derive_result_id(result: &DataResult<'_>) -> [u8; 32] {
     hash(&preimage).to_bytes()
 }
 
+/// Derives the Simple-v1 digest using the lowercase, hyphenated organization UUID.
+pub fn derive_simple_v1_digest(result: &SimpleV1Result<'_>, organization_id: &str) -> [u8; 32] {
+    hashv(&[
+        b"SEDA_FAST_SIMPLE_V1",
+        hash(organization_id.as_bytes()).as_bytes(),
+        result.dr_id,
+        &result.block_timestamp.to_be_bytes(),
+        &[result.exit_code],
+        hash(result.result).as_bytes(),
+    ])
+    .to_bytes()
+}
+
 /// Recovers the signer's 20-byte Ethereum address.
 pub fn recover_signer(
     result: &DataResult<'_>,
     signature: &[u8],
 ) -> Result<[u8; 20], VerificationError> {
+    let (signature, recovery_id) = validate_signature(signature)?;
+    recover_digest_signer(&derive_result_id(result), signature, recovery_id)
+}
+
+fn validate_signature(signature: &[u8]) -> Result<(&[u8; 64], u8), VerificationError> {
     let signature: &[u8; 65] = signature
         .try_into()
         .map_err(|_| VerificationError::InvalidSignatureLength)?;
@@ -94,8 +140,15 @@ pub fn recover_signer(
         return Err(VerificationError::InvalidSignature);
     }
 
-    let digest = derive_result_id(result);
-    let public_key = secp256k1_recover(&digest, recovery_id, compact_signature)
+    Ok((compact_signature, recovery_id))
+}
+
+fn recover_digest_signer(
+    digest: &[u8; 32],
+    signature: &[u8; 64],
+    recovery_id: u8,
+) -> Result<[u8; 20], VerificationError> {
+    let public_key = secp256k1_recover(digest, recovery_id, signature)
         .map_err(|_| VerificationError::InvalidSignature)?;
 
     let mut signer = [0; 20];
@@ -112,7 +165,13 @@ pub fn verify(
     signature: &[u8],
     expected_signer: &[u8; 20],
 ) -> Result<(), VerificationError> {
-    let recovered = recover_signer(result, signature)?;
+    require_signer(recover_signer(result, signature)?, expected_signer)
+}
+
+fn require_signer(
+    recovered: [u8; 20],
+    expected_signer: &[u8; 20],
+) -> Result<(), VerificationError> {
     if recovered != *expected_signer {
         return Err(VerificationError::SignerMismatch {
             recovered,
@@ -129,5 +188,29 @@ pub fn verify_and_get_result<'a>(
     expected_signer: &[u8; 20],
 ) -> Result<&'a [u8], VerificationError> {
     verify(result, signature, expected_signer)?;
+    Ok(result.result)
+}
+
+/// Verifies a Simple-v1 signature for the configured organization and signer.
+pub fn verify_simple_v1(
+    result: &SimpleV1Result<'_>,
+    expected_organization_id: &str,
+    signature: &[u8],
+    expected_signer: &[u8; 20],
+) -> Result<(), VerificationError> {
+    let (signature, recovery_id) = validate_signature(signature)?;
+    let digest = derive_simple_v1_digest(result, expected_organization_id);
+    let recovered = recover_digest_signer(&digest, signature, recovery_id)?;
+    require_signer(recovered, expected_signer)
+}
+
+/// Verifies a Simple-v1 signature and borrows the payload.
+pub fn verify_simple_v1_and_get_result<'a>(
+    result: &SimpleV1Result<'a>,
+    expected_organization_id: &str,
+    signature: &[u8],
+    expected_signer: &[u8; 20],
+) -> Result<&'a [u8], VerificationError> {
+    verify_simple_v1(result, expected_organization_id, signature, expected_signer)?;
     Ok(result.result)
 }

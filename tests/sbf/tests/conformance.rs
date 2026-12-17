@@ -32,10 +32,6 @@ const RECORDED_TWIN_S: [u8; 32] = [
 ];
 
 // A test key signed SYNTHETIC_RESULT_ID directly with recovery ID 1.
-const SYNTHETIC_SIGNER: [u8; 20] = [
-    0x1e, 0xff, 0x47, 0xbc, 0x3a, 0x10, 0xa4, 0x5d, 0x4b, 0x23, 0x0b, 0x5d, 0x10, 0xe3, 0x77, 0x51,
-    0xfe, 0x6a, 0xa7, 0x18,
-];
 const SYNTHETIC_SIGNATURE: [u8; 65] = [
     0xa1, 0xcb, 0xef, 0xeb, 0x9c, 0x3b, 0xaf, 0x99, 0x14, 0x77, 0x7b, 0x9d, 0x23, 0x0e, 0x36, 0xe0,
     0x9e, 0x93, 0xfe, 0x17, 0xc0, 0xba, 0x3f, 0x73, 0x7c, 0x08, 0xaf, 0x5b, 0xa0, 0x3d, 0x38, 0xdd,
@@ -187,9 +183,10 @@ fn rejects_signer_mismatches_and_syscall_recovery_failure() {
     assert!(result.compute_units_consumed >= recovery_cost);
     assert_error(result, 2);
 
-    // With R = G and s = digest, sR - digest * G is the point at infinity.
+    // With R = G (even y -> v = 0) and s = digest, sR - digest * G is the point at infinity.
     signature[..32].copy_from_slice(&GENERATOR_X);
     signature[32..64].copy_from_slice(&SYNTHETIC_RESULT_ID);
+    signature[64] = 0;
     let result = invoke(&svm, b'r', 1, &SYNTHETIC_SIGNER, &signature);
     assert!(result.compute_units_consumed >= recovery_cost);
     assert_error(result, 2);
@@ -216,4 +213,111 @@ fn hashes_and_verifies_payload_borrowed_from_instruction_data() {
         assert!(result.compute_units_consumed >= svm.compute_budget.secp256k1_recover_cost);
         assert_error(result, 4);
     }
+}
+
+#[test]
+fn hashes_and_verifies_simple_v1_payload() {
+    let svm = svm();
+    let mut data = SIMPLE_V1_SIGNATURE.to_vec();
+    data.extend_from_slice(RECORDED_PAYLOAD);
+    assert_eq!(
+        seda_solana_fast_verifier::derive_simple_v1_digest(
+            &SIMPLE_V1_RESULT,
+            SIMPLE_ORGANIZATION_ID
+        ),
+        SIMPLE_V1_DIGEST
+    );
+    assert_success(
+        invoke(&svm, b'd', 3, &SYNTHETIC_SIGNER, &data),
+        &SIMPLE_V1_DIGEST,
+    );
+    let other_digest = seda_solana_fast_verifier::derive_simple_v1_digest(
+        &SIMPLE_V1_RESULT,
+        OTHER_ORGANIZATION_ID,
+    );
+    assert_ne!(other_digest, SIMPLE_V1_DIGEST);
+    assert_success(
+        invoke(&svm, b'd', 4, &SYNTHETIC_SIGNER, &data),
+        &other_digest,
+    );
+
+    for v in [SIMPLE_V1_SIGNATURE[64], SIMPLE_V1_SIGNATURE[64] + 27] {
+        data[64] = v;
+        assert_success(invoke(&svm, b'v', 3, &SYNTHETIC_SIGNER, &data), &[]);
+        assert_success(
+            invoke(&svm, b'p', 3, &SYNTHETIC_SIGNER, &data),
+            RECORDED_PAYLOAD,
+        );
+    }
+
+    // Empty result slice through sol_keccak256 via hashv.
+    assert_success(
+        invoke(&svm, b'd', 3, &[0; 20], &SIMPLE_V1_SIGNATURE),
+        &SIMPLE_V1_EMPTY_RESULT_DIGEST,
+    );
+
+    // Nonzero exit_code vector (exit_code = 7, v = 1 and 28).
+    assert_success(
+        invoke(&svm, b'd', 5, &[0; 20], &[]),
+        &SIMPLE_V1_NONZERO_EXIT_DIGEST,
+    );
+    let mut nz_sig = SIMPLE_V1_NONZERO_EXIT_SIGNATURE;
+    for v in [1, 28] {
+        nz_sig[64] = v;
+        assert_success(
+            invoke(&svm, b'v', 5, &SIMPLE_V1_NONZERO_EXIT_SIGNER, &nz_sig),
+            &[],
+        );
+        assert_success(
+            invoke(&svm, b'p', 5, &SIMPLE_V1_NONZERO_EXIT_SIGNER, &nz_sig),
+            SIMPLE_V1_NONZERO_EXIT_RESULT.result,
+        );
+    }
+}
+
+#[test]
+fn simple_v1_rejects_wrong_organization_scheme_payload_and_high_s() {
+    let mut svm = svm();
+    let recovery_cost = svm.compute_budget.secp256k1_recover_cost;
+    let mut data = SIMPLE_V1_SIGNATURE.to_vec();
+    data.extend_from_slice(RECORDED_PAYLOAD);
+
+    let wrong_org = invoke(&svm, b'p', 4, &SYNTHETIC_SIGNER, &data);
+    assert!(wrong_org.compute_units_consumed >= recovery_cost);
+    assert_error(wrong_org, 4);
+
+    let simple_sig_on_default = invoke(&svm, b'v', 2, &SYNTHETIC_SIGNER, &data);
+    assert!(simple_sig_on_default.compute_units_consumed >= recovery_cost);
+    assert_error(simple_sig_on_default, 4);
+
+    data[SIMPLE_V1_SIGNATURE.len()] ^= 1;
+    let tampered_payload = invoke(&svm, b'p', 3, &SYNTHETIC_SIGNER, &data);
+    assert!(tampered_payload.compute_units_consumed >= recovery_cost);
+    assert_error(tampered_payload, 4);
+    data[SIMPLE_V1_SIGNATURE.len()] ^= 1;
+
+    data[..65].copy_from_slice(&DEFAULT_TEST_SIGNATURE);
+    assert_success(invoke(&svm, b'v', 2, &SYNTHETIC_SIGNER, &data), &[]);
+    let default_sig_on_simple = invoke(&svm, b'v', 3, &SYNTHETIC_SIGNER, &data);
+    assert!(default_sig_on_simple.compute_units_consumed >= recovery_cost);
+    assert_error(default_sig_on_simple, 4);
+
+    // Pre-syscall validation rejects malformed and high-S signatures well below recovery_cost.
+    svm.compute_budget.compute_unit_limit = 2_000;
+    data[32..64].copy_from_slice(&FIRST_HIGH_S);
+    data[64] = 2;
+    assert_error(invoke(&svm, b'v', 3, &SYNTHETIC_SIGNER, &data), 3);
+
+    for bad_sig in [&[][..], &SIMPLE_V1_NONZERO_EXIT_SIGNATURE[..64], &[0; 66]] {
+        assert_error(
+            invoke(&svm, b'v', 5, &SIMPLE_V1_NONZERO_EXIT_SIGNER, bad_sig),
+            1,
+        );
+    }
+    let mut bad_v = SIMPLE_V1_NONZERO_EXIT_SIGNATURE;
+    bad_v[64] = 2;
+    assert_error(
+        invoke(&svm, b'v', 5, &SIMPLE_V1_NONZERO_EXIT_SIGNER, &bad_v),
+        2,
+    );
 }
