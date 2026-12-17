@@ -1,0 +1,35 @@
+{
+  "network": "mainnet",
+  "signatureType": "simple-v1",
+  "signerPublicKey": "02c7cc8570d26bb3cf066ed5e14cf049e531248554aa4ee9ef619c2070d8e127bb",
+  "signerAddress": "0xc88b77ff0646ad25d36498fa78194c0dd2473cc2",
+  "organizationId": "82990cc0-4ef2-4613-aae5-93e1085ce614",
+  "derivedDigest": "d741a21750d672092c8550f2b751f61b544dca0df07a8cf59ff0b64c05554de3",
+  "dataRequest": {
+    "consensusFilter": "00",
+    "execGasLimit": "300000000000000",
+    "execInputs": "536f3131313131313131313131313131313131313131313131313131313131313131313131313131313132",
+    "execProgramId": "012eb5c60e539d4cb2eebb54474007c4b884c7d5cc3b7ae47873b3d29aa1f38d",
+    "gasPrice": "0",
+    "memo": "",
+    "replicationFactor": 1,
+    "tallyGasLimit": "50000000000000",
+    "tallyInputs": "",
+    "tallyProgramId": "012eb5c60e539d4cb2eebb54474007c4b884c7d5cc3b7ae47873b3d29aa1f38d",
+    "version": "0.0.1"
+  },
+  "dataResult": {
+    "drId": "a431df83aa92ba5d3342e034ceecf3100cb889d4e0af51c7cce3ba2632f0a88f",
+    "gasUsed": "29087505774375",
+    "blockHeight": "0",
+    "blockTimestamp": "1797523426891",
+    "consensus": true,
+    "exitCode": 0,
+    "version": "0.0.1",
+    "result": "35372e3032333335313734373539353433",
+    "paybackAddress": "",
+    "sedaPayload": ""
+  },
+  "signature": "4ca9e25f47258e3051a72a95e02476ade5cb9e9896d8ad8ecda52a5aa7ee25a4165b17fa1551d7146e17aa55abcee5bd5850eeaec3f2adfab71b0844b7c68ec001",
+  "result": "0x35372e3032333335313734373539353433"
+}

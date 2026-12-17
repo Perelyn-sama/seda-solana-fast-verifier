@@ -12,8 +12,9 @@ use seda_solana_fast_verifier::{
 pub mod fixtures;
 
 use fixtures::{
-    OTHER_ORGANIZATION_ID, RECORDED_RESULT, SIMPLE_ORGANIZATION_ID, SIMPLE_V1_NONZERO_EXIT_RESULT,
-    SIMPLE_V1_RESULT, SYNTHETIC_RESULT,
+    MAINNET_DEFAULT_RESULT, MAINNET_ORGANIZATION_ID, MAINNET_SIMPLE_V1_AS_DEFAULT_RESULT,
+    MAINNET_SIMPLE_V1_RESULT, OTHER_ORGANIZATION_ID, RECORDED_RESULT, SIMPLE_ORGANIZATION_ID,
+    SIMPLE_V1_NONZERO_EXIT_RESULT, SIMPLE_V1_RESULT, SYNTHETIC_RESULT,
 };
 
 pinocchio::program_entrypoint!(process_instruction, 1);
@@ -44,10 +45,12 @@ fn process_instruction(_: &Address, _: &mut [AccountView], data: &[u8]) -> Progr
                 signature,
             )
         }
+        6 | 9 => (MAINNET_DEFAULT_RESULT, data),
+        7 | 8 => (MAINNET_SIMPLE_V1_AS_DEFAULT_RESULT, data),
         _ => return Err(ProgramError::InvalidInstructionData),
     };
 
-    if matches!(fixture, 3 | 4 | 5) {
+    if matches!(fixture, 3 | 4 | 5 | 8 | 9) {
         let (result, organization_id) = match fixture {
             3 => (
                 SimpleV1Result {
@@ -64,6 +67,16 @@ fn process_instruction(_: &Address, _: &mut [AccountView], data: &[u8]) -> Progr
                 OTHER_ORGANIZATION_ID,
             ),
             5 => (SIMPLE_V1_NONZERO_EXIT_RESULT, SIMPLE_ORGANIZATION_ID),
+            8 => (MAINNET_SIMPLE_V1_RESULT, MAINNET_ORGANIZATION_ID),
+            9 => (
+                SimpleV1Result {
+                    dr_id: MAINNET_DEFAULT_RESULT.dr_id,
+                    block_timestamp: MAINNET_DEFAULT_RESULT.block_timestamp,
+                    exit_code: MAINNET_DEFAULT_RESULT.exit_code,
+                    result: MAINNET_DEFAULT_RESULT.result,
+                },
+                MAINNET_ORGANIZATION_ID,
+            ),
             _ => unreachable!(),
         };
         match operation {

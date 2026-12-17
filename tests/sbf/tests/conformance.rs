@@ -321,3 +321,67 @@ fn simple_v1_rejects_wrong_organization_scheme_payload_and_high_s() {
         2,
     );
 }
+
+#[test]
+fn verifies_live_mainnet_default_and_simple_v1_responses() {
+    let svm = svm();
+    let recovery_cost = svm.compute_budget.secp256k1_recover_cost;
+
+    assert_eq!(
+        seda_solana_fast_verifier::derive_result_id(&MAINNET_DEFAULT_RESULT),
+        MAINNET_DEFAULT_RESULT_ID
+    );
+    assert_success(
+        invoke(&svm, b'd', 6, &[0; 20], &[]),
+        &MAINNET_DEFAULT_RESULT_ID,
+    );
+    let mut default_sig = MAINNET_DEFAULT_SIGNATURE;
+    for v in [0, 27] {
+        default_sig[64] = v;
+        assert_success(
+            invoke(&svm, b'r', 6, &MAINNET_SIGNER, &default_sig),
+            &MAINNET_SIGNER,
+        );
+        assert_success(invoke(&svm, b'v', 6, &MAINNET_SIGNER, &default_sig), &[]);
+        assert_success(
+            invoke(&svm, b'p', 6, &MAINNET_SIGNER, &default_sig),
+            MAINNET_DEFAULT_PAYLOAD,
+        );
+    }
+
+    assert_eq!(
+        seda_solana_fast_verifier::derive_simple_v1_digest(
+            &MAINNET_SIMPLE_V1_RESULT,
+            MAINNET_ORGANIZATION_ID,
+        ),
+        MAINNET_SIMPLE_V1_DIGEST
+    );
+    assert_success(
+        invoke(&svm, b'd', 8, &[0; 20], &[]),
+        &MAINNET_SIMPLE_V1_DIGEST,
+    );
+    let mut simple_sig = MAINNET_SIMPLE_V1_SIGNATURE;
+    for v in [1, 28] {
+        simple_sig[64] = v;
+        assert_success(invoke(&svm, b'v', 8, &MAINNET_SIGNER, &simple_sig), &[]);
+        assert_success(
+            invoke(&svm, b'p', 8, &MAINNET_SIGNER, &simple_sig),
+            MAINNET_SIMPLE_V1_PAYLOAD,
+        );
+    }
+
+    // Live responses must not cross-verify under the other scheme even with the same signer and drId.
+    let wrong_scheme_default = invoke(&svm, b'v', 7, &MAINNET_SIGNER, &MAINNET_SIMPLE_V1_SIGNATURE);
+    assert!(wrong_scheme_default.compute_units_consumed >= recovery_cost);
+    assert_error(wrong_scheme_default, 4);
+
+    let wrong_scheme_simple = invoke(&svm, b'v', 9, &MAINNET_SIGNER, &MAINNET_DEFAULT_SIGNATURE);
+    assert!(wrong_scheme_simple.compute_units_consumed >= recovery_cost);
+    assert_error(wrong_scheme_simple, 4);
+
+    // Silence unused-constant warning for the shared cross-scheme fixture.
+    assert_eq!(
+        MAINNET_SIMPLE_V1_AS_DEFAULT_RESULT.dr_id,
+        MAINNET_DEFAULT_RESULT.dr_id
+    );
+}

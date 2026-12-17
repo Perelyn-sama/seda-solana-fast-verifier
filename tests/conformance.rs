@@ -281,6 +281,89 @@ fn rejects_failed_recovery_for_in_range_scalars() {
 }
 
 #[test]
+fn verifies_live_mainnet_default_and_simple_v1_responses() {
+    assert_eq!(
+        derive_result_id(&MAINNET_DEFAULT_RESULT),
+        MAINNET_DEFAULT_RESULT_ID
+    );
+    let mut default_sig = MAINNET_DEFAULT_SIGNATURE;
+    for v in [0, 27] {
+        default_sig[64] = v;
+        assert_eq!(
+            recover_signer(&MAINNET_DEFAULT_RESULT, &default_sig),
+            Ok(MAINNET_SIGNER)
+        );
+        assert_eq!(
+            verify(&MAINNET_DEFAULT_RESULT, &default_sig, &MAINNET_SIGNER),
+            Ok(())
+        );
+        let payload =
+            verify_and_get_result(&MAINNET_DEFAULT_RESULT, &default_sig, &MAINNET_SIGNER).unwrap();
+        assert!(core::ptr::eq(payload, MAINNET_DEFAULT_PAYLOAD));
+    }
+
+    assert_eq!(
+        derive_simple_v1_digest(&MAINNET_SIMPLE_V1_RESULT, MAINNET_ORGANIZATION_ID),
+        MAINNET_SIMPLE_V1_DIGEST
+    );
+    let mut simple_sig = MAINNET_SIMPLE_V1_SIGNATURE;
+    for v in [1, 28] {
+        simple_sig[64] = v;
+        assert_eq!(
+            verify_simple_v1(
+                &MAINNET_SIMPLE_V1_RESULT,
+                MAINNET_ORGANIZATION_ID,
+                &simple_sig,
+                &MAINNET_SIGNER,
+            ),
+            Ok(())
+        );
+        let payload = verify_simple_v1_and_get_result(
+            &MAINNET_SIMPLE_V1_RESULT,
+            MAINNET_ORGANIZATION_ID,
+            &simple_sig,
+            &MAINNET_SIGNER,
+        )
+        .unwrap();
+        assert!(core::ptr::eq(payload, MAINNET_SIMPLE_V1_PAYLOAD));
+    }
+
+    assert!(matches!(
+        verify(
+            &MAINNET_SIMPLE_V1_AS_DEFAULT_RESULT,
+            &MAINNET_SIMPLE_V1_SIGNATURE,
+            &MAINNET_SIGNER,
+        ),
+        Err(VerificationError::SignerMismatch { .. })
+    ));
+    let default_as_simple = SimpleV1Result {
+        dr_id: MAINNET_DEFAULT_RESULT.dr_id,
+        block_timestamp: MAINNET_DEFAULT_RESULT.block_timestamp,
+        exit_code: MAINNET_DEFAULT_RESULT.exit_code,
+        result: MAINNET_DEFAULT_RESULT.result,
+    };
+    assert!(matches!(
+        verify_simple_v1(
+            &default_as_simple,
+            MAINNET_ORGANIZATION_ID,
+            &MAINNET_DEFAULT_SIGNATURE,
+            &MAINNET_SIGNER,
+        ),
+        Err(VerificationError::SignerMismatch { .. })
+    ));
+    let uppercase_org = MAINNET_ORGANIZATION_ID.to_ascii_uppercase();
+    assert!(matches!(
+        verify_simple_v1(
+            &MAINNET_SIMPLE_V1_RESULT,
+            &uppercase_org,
+            &MAINNET_SIMPLE_V1_SIGNATURE,
+            &MAINNET_SIGNER,
+        ),
+        Err(VerificationError::SignerMismatch { .. })
+    ));
+}
+
+#[test]
 fn simple_v1_verifies_nonzero_exit_code_and_empty_result_digest() {
     assert_eq!(
         derive_simple_v1_digest(&SIMPLE_V1_NONZERO_EXIT_RESULT, SIMPLE_ORGANIZATION_ID),
