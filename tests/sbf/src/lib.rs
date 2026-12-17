@@ -16,7 +16,6 @@ pinocchio::nostd_panic_handler!();
 pinocchio::no_allocator!();
 
 fn process_instruction(_: &Address, _: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    // Operation, fixture selector, and signer precede the fixture data.
     let (&[operation, fixture], data) = data
         .split_first_chunk::<2>()
         .ok_or(ProgramError::InvalidInstructionData)?;
@@ -28,7 +27,7 @@ fn process_instruction(_: &Address, _: &mut [AccountView], data: &[u8]) -> Progr
         0 => (RECORDED_RESULT, data),
         1 => (SYNTHETIC_RESULT, data),
         2 => {
-            // The payload starts at byte 87, an unaligned offset in instruction data.
+            // Payload starts at unaligned byte 87.
             let (signature, payload) = data
                 .split_at_checked(65)
                 .ok_or(ProgramError::InvalidInstructionData)?;
