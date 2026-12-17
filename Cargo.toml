@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 description = "Allocation-free SEDA Fast response verification for Solana programs"
+exclude = [".github/", "scripts/"]
 
 [dependencies]
 solana-keccak-hasher = { version = "3.1.0", features = ["sha3"] }

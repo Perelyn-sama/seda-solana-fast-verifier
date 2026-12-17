@@ -1,0 +1,39 @@
+name: Verifier tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  NO_DNA: "1"
+  RUSTUP_TOOLCHAIN: "1.99.1"
+  CARGO_BUILD_SBF_VERSION: "4.3.0"
+  SBF_TOOLS_VERSION: "v1.57"
+
+jobs:
+  conformance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      - name: Run host conformance tests
+        run: cargo test --locked
+      - name: Run Clippy
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path tests/sbf/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Cache Solana sBPF tools
+        id: sbf-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-build-sbf
+            ~/.cache/solana/${{ env.SBF_TOOLS_VERSION }}
+          key: ubuntu-24.04-${{ runner.arch }}-sbf-${{ env.CARGO_BUILD_SBF_VERSION }}-${{ env.SBF_TOOLS_VERSION }}-rust-${{ env.RUSTUP_TOOLCHAIN }}
+      - name: Install the Solana build tool
+        if: steps.sbf-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-build-sbf --version "$CARGO_BUILD_SBF_VERSION" --locked
+      - name: Build and test the sBPF program
+        run: scripts/test-sbf.sh
