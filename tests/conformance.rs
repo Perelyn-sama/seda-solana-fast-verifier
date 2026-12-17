@@ -87,19 +87,6 @@ fn modified_payload_fails_verification() {
 }
 
 #[test]
-fn response_version_is_unsigned_metadata() {
-    let result = DataResult {
-        version: "9.9.9",
-        ..RECORDED_RESULT
-    };
-    assert_eq!(derive_result_id(&result), RECORDED_RESULT_ID);
-    assert_eq!(
-        verify(&result, &RECORDED_SIGNATURE, &RECORDED_SIGNER),
-        Ok(())
-    );
-}
-
-#[test]
 fn malformed_length_is_an_error_for_both_entry_points() {
     for signature in [&[][..], &RECORDED_SIGNATURE[..64], &[0; 66]] {
         assert_eq!(

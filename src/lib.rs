@@ -6,7 +6,7 @@
 use solana_keccak_hasher::hash;
 use solana_secp256k1_recover::secp256k1_recover;
 
-// Keccak-256 of the five ASCII bytes "0.0.1".
+// Keccak-256 of "0.0.1".
 const PROTOCOL_VERSION_HASH: [u8; 32] = [
     0xae, 0x20, 0x9a, 0x0b, 0x48, 0xf2, 0x1c, 0x05, 0x42, 0x80, 0xf2, 0x45, 0x5d, 0x32, 0xcf, 0x30,
     0x93, 0x87, 0x64, 0x48, 0x79, 0xd9, 0xac, 0xbd, 0x8f, 0xfc, 0x19, 0x91, 0x63, 0x81, 0x18, 0x85,
@@ -22,18 +22,16 @@ const HALF_CURVE_ORDER: [u8; 32] = [
     0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d, 0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa0,
 ];
 
-/// An API result with borrowed request ID and payload fields.
+/// Signed fields of a SEDA Fast response.
 #[derive(Clone, Copy, Debug)]
 pub struct DataResult<'a> {
     pub dr_id: &'a [u8; 32],
     pub gas_used: u128,
     pub block_height: u64,
-    /// Unix timestamp in milliseconds for SEDA Fast responses.
+    /// Unix timestamp in milliseconds.
     pub block_timestamp: u64,
     pub consensus: bool,
     pub exit_code: u8,
-    /// Unsigned response metadata. The digest uses the fixed protocol version.
-    pub version: &'a str,
     pub result: &'a [u8],
     pub payback_address: &'a [u8],
     pub seda_payload: &'a [u8],
@@ -69,7 +67,7 @@ pub fn derive_result_id(result: &DataResult<'_>) -> [u8; 32] {
     hash(&preimage).to_bytes()
 }
 
-/// Recovers the signer's 20-byte Ethereum address from a SEDA result and signature.
+/// Recovers the signer's 20-byte Ethereum address.
 pub fn recover_signer(
     result: &DataResult<'_>,
     signature: &[u8],
@@ -80,7 +78,7 @@ pub fn recover_signer(
     let [compact_signature @ .., v] = signature;
     let (r, s) = compact_signature.split_at(32);
 
-    // OpenZeppelin checks high S before attempting EVM recovery.
+    // Match OpenZeppelin's high-S error precedence.
     if s > HALF_CURVE_ORDER.as_slice() {
         let mut high_s = [0; 32];
         high_s.copy_from_slice(s);
@@ -108,8 +106,7 @@ pub fn recover_signer(
     Ok(signer)
 }
 
-/// Verifies a signature against a trusted address supplied by the consuming program.
-/// Returns `Err(VerificationError::SignerMismatch)` if recovery succeeds for a different signer.
+/// Verifies a signature against the expected signer.
 pub fn verify(
     result: &DataResult<'_>,
     signature: &[u8],
@@ -125,7 +122,7 @@ pub fn verify(
     Ok(())
 }
 
-/// Returns the verified payload as a borrowed slice. A signer mismatch is an error.
+/// Verifies the signature and borrows the payload.
 pub fn verify_and_get_result<'a>(
     result: &DataResult<'a>,
     signature: &[u8],
