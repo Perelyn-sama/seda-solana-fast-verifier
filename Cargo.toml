@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 description = "Allocation-free SEDA Fast response verification for Solana programs"
-exclude = [".github/", "scripts/"]
+exclude = [".github/", "scripts/", ".env", ".env.*", "*.env"]
 
 [dependencies]
 # Blueshift 0.2.0 gates static syscall dispatch on the Cargo feature rather than
