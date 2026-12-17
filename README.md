@@ -19,6 +19,14 @@ The Simple-v1 digest is Keccak-256 over the 124-byte concatenation of the raw AS
 
 The Simple-v1 Solidity example uses `ecrecover` with recovery IDs `0/1` and returns a boolean. This crate also accepts the equivalent `27/28` encodings, rejects high-S and invalid scalars, and returns typed errors on failure. The off-chain example checks the compact signature against a public key. This crate validates the recovery byte and authenticates the recovered address.
 
+## Target and sBPF support
+
+On Solana targets, the crate calls `sol_keccak256` and `sol_secp256k1_recover` via `solana-nostd-keccak` and `solana-nostd-secp256k1-recover` with `features = ["static-syscalls"]` enabled.
+
+- **Supported sBPF versions:** sBPFv3 and newer targets with SIMD-0178 static syscalls (verified on `sbpfv3-solana-solana` via `cargo-build-sbf --arch v3` with platform-tools v1.57 and Mollusk).
+- **Unsupported sBPF versions:** sBPFv0 through sBPFv2 (including `sbf-solana-solana` without static syscalls) are not supported while `static-syscalls` is enabled unconditionally, because Blueshift `0.2.0` selects static murmur3 syscall dispatch from the Cargo feature rather than `target_feature = "static-syscalls"`.
+- **Host targets:** Ignore `static-syscalls` and use pure-Rust `sha3` and `k256` for off-chain tests and tooling.
+
 ## Run locally
 
 Run the host conformance tests from the repository root.

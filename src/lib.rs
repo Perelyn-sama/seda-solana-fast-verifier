@@ -38,10 +38,25 @@
 //! - **Application/chain binding**: Responses can verify on any program or chain sharing the same
 //!   trusted signer (and organization ID for `simple-v1`); bind chain/program identity in a signed
 //!   field when cross-deployment replay is a concern.
+//!
+//! # Target and sBPF support
+//!
+//! On Solana targets, hashing and secp256k1 recovery call the native `sol_keccak256` and
+//! `sol_secp256k1_recover` syscalls through `solana-nostd-keccak` and
+//! `solana-nostd-secp256k1-recover` with their `static-syscalls` feature enabled.
+//!
+//! - **Supported sBPF versions**: sBPFv3 and newer targets that enable SIMD-0178 static syscalls
+//!   (verified on `sbpfv3-solana-solana` with platform-tools v1.57 and Mollusk).
+//! - **Unsupported sBPF versions**: sBPFv0 through sBPFv2 (including `sbf-solana-solana` without
+//!   static syscalls) are not supported because Blueshift `0.2.0` gates static syscall emission on
+//!   the Cargo feature rather than `target_feature = "static-syscalls"`, emitting fixed murmur3
+//!   syscall IDs instead of dynamic `extern "C"` relocations.
+//! - **Host targets**: Ignore `static-syscalls` and fall back to pure-Rust `sha3` and `k256`
+//!   implementations for off-chain tests and tooling.
 
 use core::fmt;
-use solana_keccak_hasher::{hash, hashv};
-use solana_secp256k1_recover::secp256k1_recover;
+use solana_nostd_keccak::hash_into;
+use solana_nostd_secp256k1_recover::secp256k1_recover;
 
 // Keccak-256 of "0.0.1".
 const PROTOCOL_VERSION_HASH: [u8; 32] = [
@@ -125,6 +140,16 @@ impl fmt::Display for VerificationError {
 
 impl core::error::Error for VerificationError {}
 
+fn keccak(data: &[u8]) -> [u8; 32] {
+    keccakv(&[data])
+}
+
+fn keccakv(data: &[&[u8]]) -> [u8; 32] {
+    let mut out = [0; 32];
+    hash_into(data, &mut out);
+    out
+}
+
 /// Derives the 32-byte default Result ID (`SedaDataTypes.deriveResultId`) that SEDA Fast signs.
 ///
 /// Builds the 194-byte big-endian preimage using the fixed `"0.0.1"` protocol version hash and
@@ -135,13 +160,13 @@ pub fn derive_result_id(result: &DataResult<'_>) -> [u8; 32] {
     preimage[32..64].copy_from_slice(result.dr_id);
     preimage[64] = u8::from(result.consensus);
     preimage[65] = result.exit_code;
-    preimage[66..98].copy_from_slice(hash(result.result).as_bytes());
+    preimage[66..98].copy_from_slice(&keccak(result.result));
     preimage[98..106].copy_from_slice(&result.block_height.to_be_bytes());
     preimage[106..114].copy_from_slice(&result.block_timestamp.to_be_bytes());
     preimage[114..130].copy_from_slice(&result.gas_used.to_be_bytes());
-    preimage[130..162].copy_from_slice(hash(result.payback_address).as_bytes());
-    preimage[162..194].copy_from_slice(hash(result.seda_payload).as_bytes());
-    hash(&preimage).to_bytes()
+    preimage[130..162].copy_from_slice(&keccak(result.payback_address));
+    preimage[162..194].copy_from_slice(&keccak(result.seda_payload));
+    keccak(&preimage)
 }
 
 /// Derives the 32-byte `simple-v1` digest for a response and organization UUID.
@@ -152,15 +177,14 @@ pub fn derive_result_id(result: &DataResult<'_>) -> [u8; 32] {
 /// `keccak256(organization_id)`, `dr_id`, big-endian `block_timestamp`, `exit_code`, and
 /// `keccak256(result)`.
 pub fn derive_simple_v1_digest(result: &SimpleV1Result<'_>, organization_id: &str) -> [u8; 32] {
-    hashv(&[
+    keccakv(&[
         b"SEDA_FAST_SIMPLE_V1",
-        hash(organization_id.as_bytes()).as_bytes(),
+        &keccak(organization_id.as_bytes()),
         result.dr_id,
         &result.block_timestamp.to_be_bytes(),
         &[result.exit_code],
-        hash(result.result).as_bytes(),
+        &keccak(result.result),
     ])
-    .to_bytes()
 }
 
 /// Recovers the signer's 20-byte Ethereum address from a default SEDA Fast response and signature.
@@ -179,11 +203,11 @@ pub fn recover_signer(
     result: &DataResult<'_>,
     signature: &[u8],
 ) -> Result<[u8; 20], VerificationError> {
-    let (signature, recovery_id) = validate_signature(signature)?;
-    recover_digest_signer(&derive_result_id(result), signature, recovery_id)
+    let (signature, is_odd) = validate_signature(signature)?;
+    recover_digest_signer(&derive_result_id(result), signature, is_odd)
 }
 
-fn validate_signature(signature: &[u8]) -> Result<(&[u8; 64], u8), VerificationError> {
+fn validate_signature(signature: &[u8]) -> Result<(&[u8; 64], bool), VerificationError> {
     let signature: &[u8; 65] = signature
         .try_into()
         .map_err(|_| VerificationError::InvalidSignatureLength)?;
@@ -197,28 +221,28 @@ fn validate_signature(signature: &[u8]) -> Result<(&[u8; 64], u8), VerificationE
         return Err(VerificationError::InvalidSignatureS(high_s));
     }
 
-    let recovery_id = match v {
-        0 | 27 => 0,
-        1 | 28 => 1,
+    let is_odd = match v {
+        0 | 27 => false,
+        1 | 28 => true,
         _ => return Err(VerificationError::InvalidSignature),
     };
     if r == [0; 32] || r >= CURVE_ORDER.as_slice() || s == [0; 32] {
         return Err(VerificationError::InvalidSignature);
     }
 
-    Ok((compact_signature, recovery_id))
+    Ok((compact_signature, is_odd))
 }
 
 fn recover_digest_signer(
     digest: &[u8; 32],
     signature: &[u8; 64],
-    recovery_id: u8,
+    is_odd: bool,
 ) -> Result<[u8; 20], VerificationError> {
-    let public_key = secp256k1_recover(digest, recovery_id, signature)
+    let public_key = secp256k1_recover(digest, is_odd, signature)
         .map_err(|_| VerificationError::InvalidSignature)?;
 
     let mut signer = [0; 20];
-    signer.copy_from_slice(&hash(&public_key.to_bytes()).as_bytes()[12..]);
+    signer.copy_from_slice(&keccak(&public_key)[12..]);
     if signer == [0; 20] {
         return Err(VerificationError::InvalidSignature);
     }
@@ -298,9 +322,9 @@ pub fn verify_simple_v1(
     signature: &[u8],
     expected_signer: &[u8; 20],
 ) -> Result<(), VerificationError> {
-    let (signature, recovery_id) = validate_signature(signature)?;
+    let (signature, is_odd) = validate_signature(signature)?;
     let digest = derive_simple_v1_digest(result, expected_organization_id);
-    let recovered = recover_digest_signer(&digest, signature, recovery_id)?;
+    let recovered = recover_digest_signer(&digest, signature, is_odd)?;
     require_signer(recovered, expected_signer)
 }
 
