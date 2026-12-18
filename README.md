@@ -8,10 +8,12 @@ Your off-chain client fetches the response and relays its signed fields and 65-b
 
 | Scheme | Rust API | Authenticated inputs |
 |---|---|---|
-| Default | `DataResult`, `derive_result_id`, `verify` | `drId`, `blockTimestamp`, `exitCode`, `dataResult.result`, `consensus`, `blockHeight`, `gasUsed`, `paybackAddress`, `sedaPayload` |
+| Default | `DataResult`, `derive_result_id`, `verify` | Protocol version `0.0.1`, `drId`, `blockTimestamp`, `exitCode`, `dataResult.result`, `consensus`, `blockHeight`, `gasUsed`, `paybackAddress`, `sedaPayload` |
 | `simple-v1` | `SimpleV1Result`, `derive_simple_v1_digest`, `verify_simple_v1` | Configured organization ID, `drId`, `blockTimestamp`, `exitCode`, `dataResult.result` |
 
-Both `verify` functions return an error on a signer mismatch. To also borrow the authenticated payload, use `verify_and_get_result` or `verify_simple_v1_and_get_result`. Keep the unsigned response `version` in the transport layer. The default Result ID uses the fixed protocol version `0.0.1`. [Default Solidity verifier](https://github.com/sedaprotocol/seda-evm-fast-verification/blob/bb22eb6c36c621339de3422eeca499835f344316/src/FastVerifier.sol)
+Both `verify` functions return an error on a signer mismatch. To also borrow the authenticated payload, use `verify_and_get_result` or `verify_simple_v1_and_get_result`.
+
+SEDA Fast hashes `dataResult.version` into the default Result ID, so the signature authenticates the protocol version, currently fixed at `0.0.1`. To match the [default Solidity verifier](https://github.com/sedaprotocol/seda-evm-fast-verification/blob/bb22eb6c36c621339de3422eeca499835f344316/src/FastVerifier.sol), this crate uses the precomputed Keccak-256 hash of `0.0.1`. It does not read or compare the version string in the response. If your application uses that string, check that it equals `0.0.1`.
 
 Request `signatureType=simple-v1` and separately configure the canonical organization UUID from the authenticated `GET /verify` endpoint. Pass its lowercase, hyphenated UTF-8 text as `expected_organization_id`. The verifier hashes those bytes as supplied. Decode the nested `dataResult.result` from hex and pass the bytes directly. The top-level `result` may have a different encoding. [Simple-v1 specification](https://docs.seda.xyz/home/developer/developer-tools/advanced-usage/simple-signature-verification)
 

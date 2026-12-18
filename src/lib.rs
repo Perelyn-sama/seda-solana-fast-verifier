@@ -7,8 +7,8 @@
 //! address derived from SEDA Fast's secp256k1 public key (`GET /info`):
 //!
 //! - **Default scheme** ([`DataResult`], [`derive_result_id`], [`recover_signer`], [`verify`],
-//!   [`verify_and_get_result`]): signs the 194-byte `SedaDataTypes.deriveResultId` preimage with
-//!   fixed protocol version `"0.0.1"`, compatible with the Solidity `FastVerifier`.
+//!   [`verify_and_get_result`]): SEDA Fast signs the Result ID, which authenticates protocol
+//!   version `0.0.1`. This crate uses the same fixed version as the Solidity `FastVerifier`.
 //! - **`simple-v1` scheme** ([`SimpleV1Result`], [`derive_simple_v1_digest`],
 //!   [`verify_simple_v1`], [`verify_simple_v1_and_get_result`]): signs the 124-byte
 //!   `SEDA_FAST_SIMPLE_V1` preimage binding the configured organization UUID, `dr_id`,
@@ -76,9 +76,12 @@ const HALF_CURVE_ORDER: [u8; 32] = [
 
 /// Signed fields of a default SEDA Fast response.
 ///
-/// The transport-level `version` field is unsigned; [`derive_result_id`] always hashes the fixed
-/// protocol version `"0.0.1"`. Pass the raw bytes decoded from `dataResult.result` (not the
-/// top-level `result` field, which may use a different encoding).
+/// SEDA Fast hashes `dataResult.version` into the signed Result ID. This struct omits the
+/// field because [`derive_result_id`] uses the precomputed hash of the current protocol
+/// version, `0.0.1`. Verification does not check the version string in the response.
+///
+/// Pass the raw bytes decoded from `dataResult.result` (not the top-level `result` field,
+/// which may use a different encoding).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataResult<'a> {
     pub dr_id: &'a [u8; 32],
@@ -152,8 +155,8 @@ fn keccakv(data: &[&[u8]]) -> [u8; 32] {
 
 /// Derives the 32-byte default Result ID (`SedaDataTypes.deriveResultId`) that SEDA Fast signs.
 ///
-/// Builds the 194-byte big-endian preimage using the fixed `"0.0.1"` protocol version hash and
-/// returns its Keccak-256 digest.
+/// Returns the Keccak-256 digest of the 194-byte big-endian preimage. Its first 32 bytes
+/// are `PROTOCOL_VERSION_HASH`, the precomputed Keccak-256 hash of `"0.0.1"`.
 pub fn derive_result_id(result: &DataResult<'_>) -> [u8; 32] {
     let mut preimage = [0; 194];
     preimage[..32].copy_from_slice(&PROTOCOL_VERSION_HASH);
